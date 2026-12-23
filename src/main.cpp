@@ -8,11 +8,16 @@ using cocos2d::extension::CCScale9Sprite;
 // rough first level ID of each year, 2013 to 2026
 static const int YEARS[] = {128, 200000, 5000000, 17000000, 28000000, 40000000,
     47000000, 57000000, 66000000, 77000000, 87000000, 99000000, 114000000, 127000000};
+static const ccColor3B COLORS[] = {{150, 50, 110}, {50, 80, 170}, {40, 130, 100}, {110, 60, 160}};
 static int s_from = 0, s_to = 13, s_max = 0;
 
 static int roll(int a, int b) {
     static std::mt19937 rng{std::random_device{}()};
     return std::uniform_int_distribution<int>(a, b)(rng);
+}
+
+static void sfx(char const* file) {
+    FMODAudioEngine::sharedEngine()->playEffect(file);
 }
 
 static CCScale9Sprite* panel(float w, float h, ccColor3B color) {
@@ -28,7 +33,7 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
     CCMenuItemSpriteExtra* m_play = nullptr;
     ButtonSprite* m_labels[2] = {};
     Ref<GJGameLevel> m_found;
-    int m_tries = 0, m_got = -1;
+    int m_tries = 0, m_got = -1, m_center = 1;
     bool m_busy = false, m_waiting = false;
 
     int lowID() { return YEARS[s_from]; }
@@ -39,7 +44,7 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
     }
 
     void addCard(int index, std::string const& name, std::string const& sub) {
-        auto card = panel(118.f, 76.f, {40, 50, 95});
+        auto card = panel(118.f, 76.f, COLORS[index % 4]);
         card->setPosition({index * 125.f, 0.f});
         auto title = CCLabelBMFont::create(name.c_str(), "bigFont.fnt");
         title->limitLabelWidth(105.f, 0.5f, 0.1f);
@@ -50,6 +55,22 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
         info->setPosition({59.f, 22.f});
         card->addChild(info);
         m_strip->addChild(card);
+    }
+
+    // grows the middle card and clicks each time a new one reaches it
+    void tick(float) {
+        float offset = 200.f - m_strip->getPositionX();
+        for (unsigned int i = 0; i < m_strip->getChildrenCount(); i++) {
+            auto card = static_cast<CCNode*>(m_strip->getChildren()->objectAtIndex(i));
+            float near = std::max(0.f, 1.f - std::abs(i * 125.f - offset) / 125.f);
+            card->setScale(0.85f + 0.25f * near);
+            card->setZOrder(near > 0.5f ? 1 : 0);
+        }
+        int center = static_cast<int>(offset / 125.f + 0.5f);
+        if (center != m_center) {
+            m_center = center;
+            sfx("counter003.ogg");
+        }
     }
 
     void onFilter(CCObject* sender) {
@@ -77,7 +98,10 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
         m_busy = true;
         m_tries = 0;
         m_play->setVisible(false);
+        m_status->setColor({255, 255, 255});
+        m_status->setScale(0.5f);
         m_status->setString("Loading...");
+        sfx("playSound_01.ogg");
         request();
     }
 
@@ -115,16 +139,25 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
                 fmt::format("ID {}", level->m_levelID.value()));
         }
         m_status->setString("Spinning...");
-        m_strip->setPosition({200.f - 59.f - 125.f, 107.f});
+        m_center = 1;
+        m_strip->setPosition({75.f, 145.f});
         m_strip->runAction(CCSequence::create(
-            CCEaseOut::create(CCMoveTo::create(4.f, {200.f - 59.f - 24 * 125.f, 107.f}), 3.f),
+            CCEaseOut::create(CCMoveTo::create(5.f, {200.f - 24 * 125.f, 145.f}), 3.f),
             CCCallFunc::create(this, callfunc_selector(BoredomPopup::landed)), nullptr));
     }
 
     void landed() {
         m_busy = false;
+        sfx("highscoreGet02.ogg");
+        auto card = static_cast<CCScale9Sprite*>(m_strip->getChildren()->objectAtIndex(24));
+        card->setColor({220, 160, 20});
+        auto wave = CCCircleWave::create(10.f, 140.f, 0.6f, false);
+        wave->m_color = {255, 220, 80};
+        wave->setPosition({200.f, 145.f});
+        m_mainLayer->addChild(wave, 6);
         m_status->setString(fmt::format("You got: {}", std::string(m_found->m_levelName)).c_str());
-        m_status->limitLabelWidth(360.f, 0.5f, 0.1f);
+        m_status->setColor({255, 220, 80});
+        m_status->limitLabelWidth(360.f, 0.6f, 0.1f);
         m_play->setVisible(true);
     }
 
@@ -168,17 +201,20 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
         if (!Popup::init(400.f, 270.f)) return false;
         this->setTitle("Boredom Roulette");
 
+        auto border = panel(386.f, 106.f, {255, 200, 50});
+        border->setPosition({200.f, 145.f});
+        m_mainLayer->addChild(border);
         auto back = panel(380.f, 100.f, {15, 20, 45});
         back->setPosition({200.f, 145.f});
         m_mainLayer->addChild(back);
 
         auto stencil = CCDrawNode::create();
-        CCPoint box[] = {{14, 100}, {386, 100}, {386, 190}, {14, 190}};
+        CCPoint box[] = {{14, 98}, {386, 98}, {386, 192}, {14, 192}};
         stencil->drawPolygon(box, 4, {1, 1, 1, 1}, 0.f, {0, 0, 0, 0});
         auto clip = CCClippingNode::create(stencil);
         m_mainLayer->addChild(clip);
         m_strip = CCNode::create();
-        m_strip->setPosition({200.f - 59.f - 125.f, 107.f});
+        m_strip->setPosition({75.f, 145.f});
         clip->addChild(m_strip);
         for (int i = 0; i < 3; i++) addCard(i, "???", "Ready");
 
@@ -205,6 +241,8 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
         m_play = button(ButtonSprite::create("Play Level", "goldFont.fnt", "GJ_button_02.png", 1.f),
             280.f, 35.f, menu_selector(BoredomPopup::onPlay));
         m_play->setVisible(false);
+
+        this->schedule(schedule_selector(BoredomPopup::tick));
         return true;
     }
 public:
