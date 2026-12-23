@@ -3,113 +3,134 @@
 #include <Geode/modify/CreatorLayer.hpp>
 #include <random>
 using namespace geode::prelude;
+using cocos2d::extension::CCScale9Sprite;
 
 // rough first level ID of each year, 2013 to 2026
 static const int YEARS[] = {128, 200000, 5000000, 17000000, 28000000, 40000000,
     47000000, 57000000, 66000000, 77000000, 87000000, 99000000, 114000000, 127000000};
-static int s_rating = 0, s_likes = 0, s_from = 0, s_to = 13, s_max = 0;
+static int s_from = 0, s_to = 13, s_max = 0;
 
 static int roll(int a, int b) {
     static std::mt19937 rng{std::random_device{}()};
     return std::uniform_int_distribution<int>(a, b)(rng);
 }
 
+static CCScale9Sprite* panel(float w, float h, ccColor3B color) {
+    auto p = CCScale9Sprite::create("square02b_001.png");
+    p->setContentSize({w, h});
+    p->setColor(color);
+    return p;
+}
+
 class BoredomPopup : public Popup, public LevelManagerDelegate {
-    CCDrawNode* m_wheel = nullptr;
+    CCNode* m_strip = nullptr;
     CCLabelBMFont* m_status = nullptr;
-    ButtonSprite* m_labels[4] = {};
+    CCMenuItemSpriteExtra* m_play = nullptr;
+    ButtonSprite* m_labels[2] = {};
     Ref<GJGameLevel> m_found;
-    int m_tries = 0;
-    int m_got = -1;
-    bool m_busy = false;
+    int m_tries = 0, m_got = -1;
+    bool m_busy = false, m_waiting = false;
 
     int lowID() { return YEARS[s_from]; }
     int highID() { return s_to >= 13 ? std::max(s_max, YEARS[13] + 1) : YEARS[s_to + 1] - 1; }
 
-    std::string labelFor(int i) {
-        const char* r[] = {"Any rating", "Rated", "Unrated"};
-        const char* l[] = {"Any likes", "Liked", "Disliked"};
-        if (i == 0) return r[s_rating];
-        if (i == 1) return l[s_likes];
-        if (i == 2) return fmt::format("From {}", 2013 + s_from);
-        return fmt::format("To {}", 2013 + s_to);
+    std::string yearText(int i) {
+        return i == 0 ? fmt::format("From {}", 2013 + s_from) : fmt::format("To {}", 2013 + s_to);
+    }
+
+    void addCard(int index, std::string const& name, std::string const& sub) {
+        auto card = panel(118.f, 76.f, {40, 50, 95});
+        card->setPosition({index * 125.f, 0.f});
+        auto title = CCLabelBMFont::create(name.c_str(), "bigFont.fnt");
+        title->limitLabelWidth(105.f, 0.5f, 0.1f);
+        title->setPosition({59.f, 50.f});
+        card->addChild(title);
+        auto info = CCLabelBMFont::create(sub.c_str(), "goldFont.fnt");
+        info->limitLabelWidth(105.f, 0.45f, 0.1f);
+        info->setPosition({59.f, 22.f});
+        card->addChild(info);
+        m_strip->addChild(card);
     }
 
     void onFilter(CCObject* sender) {
         if (m_busy) return;
-        int i = sender->getTag();
-        if (i == 0) s_rating = (s_rating + 1) % 3;
-        if (i == 1) s_likes = (s_likes + 1) % 3;
-        if (i == 2) { s_from = (s_from + 1) % 14; s_to = std::max(s_to, s_from); }
-        if (i == 3) { s_to = (s_to + 1) % 14; s_from = std::min(s_from, s_to); }
-        for (int j = 0; j < 4; j++) m_labels[j]->setString(labelFor(j).c_str());
+        if (sender->getTag() == 0) { s_from = (s_from + 1) % 14; s_to = std::max(s_to, s_from); }
+        else { s_to = (s_to + 1) % 14; s_from = std::min(s_from, s_to); }
+        for (int i = 0; i < 2; i++) m_labels[i]->setString(yearText(i).c_str());
     }
 
     void request() {
         auto manager = GameLevelManager::get();
         manager->m_levelManagerDelegate = this;
-        GJSearchObject* search;
+        m_waiting = true;
         if (s_max == 0) {
-            search = GJSearchObject::create(SearchType::Recent);
-        } else if (s_rating == 1) {
-            search = GJSearchObject::create(SearchType::Awarded);
-            search->m_page = roll(0, 999);
-        } else {
-            std::string ids = std::to_string(roll(lowID(), highID()));
-            for (int i = 1; i < 100; i++) ids += "," + std::to_string(roll(lowID(), highID()));
-            search = GJSearchObject::create(SearchType::Type19, ids);
+            manager->getOnlineLevels(GJSearchObject::create(SearchType::Recent));
+            return;
         }
-        manager->getOnlineLevels(search);
+        std::string ids = std::to_string(roll(lowID(), highID()));
+        for (int i = 1; i < 100; i++) ids += "," + std::to_string(roll(lowID(), highID()));
+        manager->getOnlineLevels(GJSearchObject::create(SearchType::Type19, ids));
     }
 
     void onSpin(CCObject*) {
         if (m_busy) return;
         m_busy = true;
         m_tries = 0;
-        m_status->setString("Spinning...");
-        m_wheel->runAction(CCRepeatForever::create(CCRotateBy::create(0.6f, 360.f)));
+        m_play->setVisible(false);
+        m_status->setString("Loading...");
         request();
     }
 
-    void stop(char const* text) {
-        m_busy = false;
-        m_wheel->stopAllActions();
-        m_status->setString(text);
-    }
-
     void retry() {
-        if (++m_tries < 5) request();
-        else stop(m_got < 0 ? "Server request failed. Wait a bit."
-             : fmt::format("Got {} levels, none matched.", m_got).c_str());
+        if (++m_tries < 5) return request();
+        m_busy = false;
+        m_status->setString(m_got < 0 ? "Server request failed. Wait a bit."
+            : "No levels found. Spin again!");
     }
 
-    void handle(CCArray* levels) {m_got = levels ? levels->count() : 0;
-        if (!m_busy) return;
+    void handle(CCArray* levels) {
+        if (!m_waiting) return;
+        m_waiting = false;
+        m_got = levels ? levels->count() : 0;
         std::vector<GJGameLevel*> matches;
         bool gettingMax = s_max == 0;
-        for (unsigned int i = 0; levels && i < levels->count(); i++) {
+        for (int i = 0; i < m_got; i++) {
             auto level = static_cast<GJGameLevel*>(levels->objectAtIndex(i));
             int id = level->m_levelID.value();
-            if (gettingMax) { s_max = std::max(s_max, id); continue; }
-            bool rated = level->m_stars.value() > 0;
-            if (s_rating == 2 && rated) continue;
-            if (s_likes == 1 && level->m_likes <= 0) continue;
-            if (s_likes == 2 && level->m_likes >= 0) continue;
-            if (id < lowID() || id > highID()) continue;
-            matches.push_back(level);
+            if (gettingMax) s_max = std::max(s_max, id);
+            else if (id >= lowID() && id <= highID()) matches.push_back(level);
         }
         if (gettingMax && s_max > 0) return request();
         if (matches.empty()) return retry();
-        m_found = matches[roll(0, matches.size() - 1)];
-        m_status->setString(m_found->m_levelName.c_str());
-        this->runAction(CCSequence::create(CCDelayTime::create(1.5f),
-            CCCallFunc::create(this, callfunc_selector(BoredomPopup::openLevel)), nullptr));
+        spinReel(matches);
     }
 
-    void openLevel() {
+    void spinReel(std::vector<GJGameLevel*> const& matches) {
+        int last = matches.size() - 1;
+        m_found = matches[roll(0, last)];
+        m_strip->removeAllChildren();
+        for (int i = 0; i < 28; i++) {
+            GJGameLevel* level = i == 24 ? m_found.data() : matches[roll(0, last)];
+            addCard(i, std::string(level->m_levelName),
+                fmt::format("ID {}", level->m_levelID.value()));
+        }
+        m_status->setString("Spinning...");
+        m_strip->setPosition({200.f - 59.f - 125.f, 107.f});
+        m_strip->runAction(CCSequence::create(
+            CCEaseOut::create(CCMoveTo::create(4.f, {200.f - 59.f - 24 * 125.f, 107.f}), 3.f),
+            CCCallFunc::create(this, callfunc_selector(BoredomPopup::landed)), nullptr));
+    }
+
+    void landed() {
+        m_busy = false;
+        m_status->setString(fmt::format("You got: {}", std::string(m_found->m_levelName)).c_str());
+        m_status->limitLabelWidth(360.f, 0.5f, 0.1f);
+        m_play->setVisible(true);
+    }
+
+    void onPlay(CCObject*) {
         Ref<GJGameLevel> level = m_found;
-        stop("");
-        GameLevelManager::get()->m_levelManagerDelegate = nullptr;
+        clearDelegate();
         CCDirector::get()->pushScene(
             CCTransitionFade::create(0.5f, LevelInfoLayer::scene(level, false)));
         Popup::onClose(nullptr);
@@ -117,48 +138,73 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
 
     void loadLevelsFinished(CCArray* levels, char const*) override { handle(levels); }
     void loadLevelsFinished(CCArray* levels, char const*, int) override { handle(levels); }
-    void loadLevelsFailed(char const*) override { if (m_busy) retry(); }
-    void loadLevelsFailed(char const*, int) override { if (m_busy) retry(); }
+    void loadLevelsFailed(char const*) override { fail(); }
+    void loadLevelsFailed(char const*, int) override { fail(); }
+    void fail() {
+        if (!m_waiting) return;
+        m_waiting = false;
+        m_got = -1;
+        retry();
+    }
 
-    void onClose(CCObject* sender) override {
+    void clearDelegate() {
         auto manager = GameLevelManager::get();
         if (manager->m_levelManagerDelegate == this) manager->m_levelManagerDelegate = nullptr;
+    }
+
+    void onClose(CCObject* sender) override {
+        clearDelegate();
         Popup::onClose(sender);
     }
 
+    CCMenuItemSpriteExtra* button(CCSprite* sprite, float x, float y, SEL_MenuHandler handler) {
+        auto item = CCMenuItemSpriteExtra::create(sprite, this, handler);
+        item->setPosition({x, y});
+        m_buttonMenu->addChild(item);
+        return item;
+    }
+
     bool init() {
-        if (!Popup::init(400.f, 260.f)) return false;
-        this->setTitle("Boredom Tab");
+        if (!Popup::init(400.f, 270.f)) return false;
+        this->setTitle("Boredom Roulette");
 
-        m_wheel = CCDrawNode::create();
-        const ccColor4F colors[] = {{1, .3f, .3f, 1}, {1, .8f, .2f, 1}, {.3f, .9f, .4f, 1}, {.3f, .6f, 1, 1}};
-        for (int i = 0; i < 8; i++) {
-            float a = i * 0.785398f, b = a + 0.785398f;
-            CCPoint points[] = {{0, 0}, {60 * cosf(a), 60 * sinf(a)}, {60 * cosf(b), 60 * sinf(b)}};
-            m_wheel->drawPolygon(points, 3, colors[i % 4], 1.f, {0, 0, 0, 1});
-        }
-        m_wheel->setPosition({120.f, 140.f});
-        m_mainLayer->addChild(m_wheel);
+        auto back = panel(380.f, 100.f, {15, 20, 45});
+        back->setPosition({200.f, 145.f});
+        m_mainLayer->addChild(back);
 
-        for (int i = 0; i < 4; i++) {
-            m_labels[i] = ButtonSprite::create(labelFor(i).c_str());
-            m_labels[i]->setScale(0.65f);
-            auto item = CCMenuItemSpriteExtra::create(m_labels[i], this,
-                menu_selector(BoredomPopup::onFilter));
-            item->setTag(i);
-            item->setPosition({290.f, 195.f - i * 35.f});
-            m_buttonMenu->addChild(item);
-        }
+        auto stencil = CCDrawNode::create();
+        CCPoint box[] = {{14, 100}, {386, 100}, {386, 190}, {14, 190}};
+        stencil->drawPolygon(box, 4, {1, 1, 1, 1}, 0.f, {0, 0, 0, 0});
+        auto clip = CCClippingNode::create(stencil);
+        m_mainLayer->addChild(clip);
+        m_strip = CCNode::create();
+        m_strip->setPosition({200.f - 59.f - 125.f, 107.f});
+        clip->addChild(m_strip);
+        for (int i = 0; i < 3; i++) addCard(i, "???", "Ready");
 
-        auto spin = CCMenuItemSpriteExtra::create(ButtonSprite::create("SPIN"),
-            this, menu_selector(BoredomPopup::onSpin));
-        spin->setPosition({120.f, 50.f});
-        m_buttonMenu->addChild(spin);
+        auto arrows = CCDrawNode::create();
+        CCPoint top[] = {{188, 202}, {212, 202}, {200, 187}};
+        CCPoint bottom[] = {{188, 88}, {212, 88}, {200, 103}};
+        arrows->drawPolygon(top, 3, {1, .8f, .2f, 1}, 1.f, {0, 0, 0, 1});
+        arrows->drawPolygon(bottom, 3, {1, .8f, .2f, 1}, 1.f, {0, 0, 0, 1});
+        m_mainLayer->addChild(arrows, 5);
 
-        m_status = CCLabelBMFont::create("", "bigFont.fnt");
-        m_status->setScale(0.4f);
-        m_status->setPosition({200.f, 20.f});
+        m_status = CCLabelBMFont::create("Press SPIN!", "bigFont.fnt");
+        m_status->setScale(0.5f);
+        m_status->setPosition({200.f, 70.f});
         m_mainLayer->addChild(m_status);
+
+        for (int i = 0; i < 2; i++) {
+            m_labels[i] = ButtonSprite::create(yearText(i).c_str());
+            m_labels[i]->setScale(0.6f);
+            button(m_labels[i], 140.f + i * 120.f, 220.f,
+                menu_selector(BoredomPopup::onFilter))->setTag(i);
+        }
+        button(ButtonSprite::create("SPIN", "goldFont.fnt", "GJ_button_01.png", 1.f),
+            120.f, 35.f, menu_selector(BoredomPopup::onSpin));
+        m_play = button(ButtonSprite::create("Play Level", "goldFont.fnt", "GJ_button_02.png", 1.f),
+            280.f, 35.f, menu_selector(BoredomPopup::onPlay));
+        m_play->setVisible(false);
         return true;
     }
 public:
