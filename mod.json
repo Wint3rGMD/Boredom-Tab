@@ -1,0 +1,9 @@
+{
+  "geode": "6.1.0",
+  "gd": { "win": "2.2091", "android": "2.2091" },
+  "id": "wint3rgmd.boredom",
+  "name": "Boredom Tab",
+  "version": "v1.0.0",
+  "developer": "Wint3rGMD",
+  "description": "Spin a wheel, get a random level"
+}
