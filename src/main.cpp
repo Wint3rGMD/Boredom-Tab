@@ -26,7 +26,39 @@ static CCScale9Sprite* panel(float w, float h, ccColor3B color) {
     p->setColor(color);
     return p;
 }
+static std::vector<std::string> history() {
+    return Mod::get()->getSavedValue<std::vector<std::string>>("history");
+}
 
+class HistoryPopup : public Popup {
+    bool init() {
+        if (!Popup::init(320.f, 270.f)) return false;
+        this->setTitle("Tap to copy ID");
+        auto list = history();
+        for (int i = 0; i < static_cast<int>(list.size()); i++) {
+            auto label = CCLabelBMFont::create(list[i].c_str(), "bigFont.fnt");
+            label->limitLabelWidth(280.f, 0.45f, 0.1f);
+            auto item = CCMenuItemSpriteExtra::create(label, this,
+                menu_selector(HistoryPopup::onCopy));
+            item->setTag(i);
+            item->setPosition({160.f, 220.f - i * 22.f});
+            m_buttonMenu->addChild(item);
+        }
+        return true;
+    }
+    void onCopy(CCObject* sender) {
+        auto entry = history()[sender->getTag()];
+        utils::clipboard::write(entry.substr(entry.rfind(' ') + 1));
+        Notification::create("ID copied!")->show();
+    }
+public:
+    static HistoryPopup* create() {
+        auto ret = new HistoryPopup();
+        if (ret->init()) { ret->autorelease(); return ret; }
+        delete ret;
+        return nullptr;
+    }
+};
 class BoredomPopup : public Popup, public LevelManagerDelegate {
     CCNode* m_strip = nullptr;
     CCLabelBMFont* m_status = nullptr;
@@ -62,9 +94,9 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
         float offset = 200.f - m_strip->getPositionX();
         for (unsigned int i = 0; i < m_strip->getChildrenCount(); i++) {
             auto card = static_cast<CCNode*>(m_strip->getChildren()->objectAtIndex(i));
-            float near = std::max(0.f, 1.f - std::abs(i * 125.f - offset) / 125.f);
-            card->setScale(0.85f + 0.25f * near);
-            card->setZOrder(near > 0.5f ? 1 : 0);
+            float closeness = std::max(0.f, 1.f - std::abs(i * 125.f - offset) / 125.f);
+            card->setScale(0.85f + 0.25f * closeness);
+            card->setZOrder(closeness > 0.5f ? 1 : 0);
         }
         int center = static_cast<int>(offset / 125.f + 0.5f);
         if (center != m_center) {
@@ -149,6 +181,11 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
     void landed() {
         m_busy = false;
         sfx("highscoreGet02.ogg");
+                auto list = history();
+        list.insert(list.begin(), fmt::format("{} - ID {}",
+            std::string(m_found->m_levelName), m_found->m_levelID.value()));
+        if (list.size() > 10) list.pop_back();
+        Mod::get()->setSavedValue("history", list);
         auto card = static_cast<CCScale9Sprite*>(m_strip->getChildren()->objectAtIndex(24));
         card->setColor({220, 160, 20});
         auto wave = CCCircleWave::create(10.f, 140.f, 0.6f, false);
@@ -160,7 +197,7 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
         m_status->limitLabelWidth(360.f, 0.6f, 0.1f);
         m_play->setVisible(true);
     }
-
+    void onHistory(CCObject*) { HistoryPopup::create()->show(); }
     void onPlay(CCObject*) {
         Ref<GJGameLevel> level = m_found;
         clearDelegate();
@@ -241,7 +278,9 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
         m_play = button(ButtonSprite::create("Play Level", "goldFont.fnt", "GJ_button_02.png", 1.f),
             280.f, 35.f, menu_selector(BoredomPopup::onPlay));
         m_play->setVisible(false);
-
+        auto historySprite = ButtonSprite::create("History");
+        historySprite->setScale(0.45f);
+        button(historySprite, 350.f, 220.f, menu_selector(BoredomPopup::onHistory));
         this->schedule(schedule_selector(BoredomPopup::tick));
         return true;
     }
