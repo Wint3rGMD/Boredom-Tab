@@ -20,6 +20,7 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
     ButtonSprite* m_labels[4] = {};
     Ref<GJGameLevel> m_found;
     int m_tries = 0;
+    int m_got = -1;
     bool m_busy = false;
 
     int lowID() { return YEARS[s_from]; }
@@ -56,7 +57,7 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
         } else {
             std::string ids = std::to_string(roll(lowID(), highID()));
             for (int i = 1; i < 100; i++) ids += "," + std::to_string(roll(lowID(), highID()));
-            search = GJSearchObject::create(SearchType::MapPackOnClick, ids);
+            search = GJSearchObject::create(SearchType::Type19, ids);
         }
         manager->getOnlineLevels(search);
     }
@@ -78,10 +79,11 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
 
     void retry() {
         if (++m_tries < 5) request();
-        else stop("Nothing matched. Spin again!");
+        else stop(m_got < 0 ? "Server request failed. Wait a bit."
+             : fmt::format("Got {} levels, none matched.", m_got).c_str());
     }
 
-    void handle(CCArray* levels) {
+    void handle(CCArray* levels) {m_got = levels ? levels->count() : 0;
         if (!m_busy) return;
         std::vector<GJGameLevel*> matches;
         bool gettingMax = s_max == 0;
