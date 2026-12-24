@@ -1,6 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/ui/Popup.hpp>
-#include <Geode/modify/CreatorLayer.hpp>
+#include <Geode/modify/LevelSearchLayer.hpp>
 #include <random>
 using namespace geode::prelude;
 using cocos2d::extension::CCScale9Sprite;
@@ -86,7 +86,7 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
         info->limitLabelWidth(105.f, 0.45f, 0.1f);
         info->setPosition({59.f, 22.f});
         card->addChild(info);
-        m_strip->addChild(card);
+        m_strip->addChild(card, 0, index);
     }
 
     // grows the middle card and clicks each time a new one reaches it
@@ -94,7 +94,7 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
         float offset = 200.f - m_strip->getPositionX();
         for (unsigned int i = 0; i < m_strip->getChildrenCount(); i++) {
             auto card = static_cast<CCNode*>(m_strip->getChildren()->objectAtIndex(i));
-            float closeness = std::max(0.f, 1.f - std::abs(i * 125.f - offset) / 125.f);
+            float closeness = std::max(0.f, 1.f - std::abs(card->getPositionX() - offset) / 125.f);
             card->setScale(0.85f + 0.25f * closeness);
             card->setZOrder(closeness > 0.5f ? 1 : 0);
         }
@@ -186,7 +186,7 @@ class BoredomPopup : public Popup, public LevelManagerDelegate {
             std::string(m_found->m_levelName), m_found->m_levelID.value()));
         if (list.size() > 10) list.pop_back();
         Mod::get()->setSavedValue("history", list);
-        auto card = static_cast<CCScale9Sprite*>(m_strip->getChildren()->objectAtIndex(24));
+        auto card = static_cast<CCScale9Sprite*>(m_strip->getChildByTag(24));
         card->setColor({220, 160, 20});
         auto wave = CCCircleWave::create(10.f, 140.f, 0.6f, false);
         wave->m_color = {255, 220, 80};
@@ -293,16 +293,41 @@ public:
     }
 };
 
-class $modify(BoredomCreatorLayer, CreatorLayer) {
-    bool init() {
-        if (!CreatorLayer::init()) return false;
-        auto button = CCMenuItemSpriteExtra::create(ButtonSprite::create("Boredom"),
-            this, menu_selector(BoredomCreatorLayer::onBoredom));
-        auto menu = CCMenu::createWithItem(button);
-        auto size = CCDirector::get()->getWinSize();
-        menu->setPosition({size.width / 2, size.height - 20.f});
-        this->addChild(menu, 10);
+class $modify(BoredomSearchLayer, LevelSearchLayer) {
+    static void onModify(auto& self) {
+        (void)self.setHookPriorityAfterPost("LevelSearchLayer::init", "geode.node-ids");
+    }
+    bool init(int type) {
+        if (!LevelSearchLayer::init(type)) return false;
+        auto quick = this->getChildByID("quick-search-menu");
+        auto back = this->getChildByID("quick-search-bg");
+        if (!quick || !back) return true;
+
+        auto boredom = CCMenuItemSpriteExtra::create(ButtonSprite::create("Boredom Roulette"),
+            this, menu_selector(BoredomSearchLayer::onBoredom));
+        auto page = CCMenu::createWithItem(boredom);
+        page->setPosition(back->getPosition());
+        page->setVisible(false);
+        page->setID("boredom-page"_spr);
+        this->addChild(page, 5);
+
+        auto arrow = CCSprite::createWithSpriteFrameName("GJ_arrow_03_001.png");
+        arrow->setFlipX(true);
+        arrow->setScale(0.55f);
+        auto next = CCMenuItemSpriteExtra::create(arrow, this,
+            menu_selector(BoredomSearchLayer::onPage));
+        auto arrows = CCMenu::createWithItem(next);
+        float half = back->getContentSize().width * back->getScaleX() / 2;
+        arrows->setPosition({back->getPositionX() + half + 16.f, back->getPositionY()});
+        this->addChild(arrows, 5);
         return true;
+    }
+    void onPage(CCObject*) {
+        auto quick = this->getChildByID("quick-search-menu");
+        auto page = this->getChildByID("boredom-page"_spr);
+        bool showMine = !page->isVisible();
+        page->setVisible(showMine);
+        quick->setVisible(!showMine);
     }
     void onBoredom(CCObject*) { BoredomPopup::create()->show(); }
 };
